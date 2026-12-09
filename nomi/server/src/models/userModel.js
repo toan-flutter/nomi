@@ -1,0 +1,40 @@
+const pool = require('../config/database');
+
+// Find a user by email.
+const findUserByEmail = async (email) => {
+    const result = await pool.query(
+        `SELECT id
+         FROM users
+         WHERE email = $1`,
+        [email]
+    );
+
+    return result.rows[0] || null;
+};
+
+// Insert a new user into the database.
+const createUser = async (username, email, passwordHash) => {
+    const result = await pool.query(
+        `INSERT INTO users (
+            username,
+            email,
+            password_hash,
+            is_email_verified
+        )
+        VALUES ($1, $2, $3, FALSE)
+        RETURNING
+            id,
+            username,
+            email,
+            is_email_verified,
+            created_at`,
+        [username, email, passwordHash]
+    );
+
+    return result.rows[0];
+};
+
+module.exports = {
+    findUserByEmail,
+    createUser,
+};
