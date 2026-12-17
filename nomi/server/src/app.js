@@ -1,31 +1,31 @@
 const express = require('express');
 
 const authRoutes = require('./routes/authRoutes');
-const AppError = require('./errors/AppError');
 const errorMiddleware = require('./middlewares/errorMiddleware');
+const AppError = require('./errors/AppError');
 
 const app = express();
 
-// Parse incoming JSON requests.
+// Parse JSON request body.
 app.use(express.json());
 
-// Health check endpoint.
-app.get('/', (req, res) => {
-    res.status(200).json({
-        success: true,
-        message: 'Nomi server is running.',
-    });
+// Health check.
+app.get('/health', (req, res) => {
+  return res.status(200).json({
+    success: true,
+    message: 'Nomi API is running.',
+  });
 });
 
-// Register authentication routes.
+// Authentication routes.
 app.use('/api/auth', authRoutes);
 
 // Handle unknown routes.
 app.use((req, res, next) => {
-    next(new AppError('Route not found.', 404));
+  next(new AppError('Route not found.', 404));
 });
 
-// Handle all application errors.
+// Global error handler.
 app.use(errorMiddleware);
 
 module.exports = app;

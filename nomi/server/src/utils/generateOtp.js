@@ -1,8 +1,10 @@
 const crypto = require('crypto');
 
-// Generate a six-digit OTP.
 const generateOtp = () => {
-    return crypto.randomInt(100000, 1000000).toString();
+  return crypto
+    .randomInt(0, 1000000)
+    .toString()
+    .padStart(6, '0');
 };
 
 module.exports = generateOtp;
