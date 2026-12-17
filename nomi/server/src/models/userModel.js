@@ -3,7 +3,11 @@ const pool = require('../config/database');
 // Find a user by email.
 const findUserByEmail = async (email) => {
     const result = await pool.query(
-        `SELECT id
+        `SELECT
+            id,
+            username,
+            email,
+            is_email_verified
          FROM users
          WHERE email = $1`,
         [email]
@@ -12,9 +16,9 @@ const findUserByEmail = async (email) => {
     return result.rows[0] || null;
 };
 
-// Insert a new user into the database.
-const createUser = async (username, email, passwordHash) => {
-    const result = await pool.query(
+// Create a new user.
+const createUser = async (client, username, email, passwordHash) => {
+    const result = await client.query(
         `INSERT INTO users (
             username,
             email,
@@ -34,7 +38,18 @@ const createUser = async (username, email, passwordHash) => {
     return result.rows[0];
 };
 
+// Mark a user's email as verified.
+const verifyUserEmail = async (client, userId) => {
+    await client.query(
+        `UPDATE users
+         SET is_email_verified = TRUE
+         WHERE id = $1`,
+        [userId]
+    );
+};
+
 module.exports = {
     findUserByEmail,
     createUser,
+    verifyUserEmail,
 };

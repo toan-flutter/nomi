@@ -1,7 +1,13 @@
 const bcrypt = require('bcrypt');
 
-const userModel = require('../models/userModel');
+const pool = require('../config/database');
 const AppError = require('../errors/AppError');
+
+const userModel = require('../models/userModel');
+const emailVerificationOtpModel = require('../models/emailVerificationOtpModel');
+
+const generateOtp = require('../utils/generateOtp');
+const emailService = require('./emailService');
 
 // Handle the main registration business logic.
 const registerUser = async (username, email, password) => {
@@ -15,17 +21,51 @@ const registerUser = async (username, email, password) => {
     // Hash the password before saving it.
     const passwordHash = await bcrypt.hash(password, 10);
 
-    // Create the new user.
-    let user;
+    const client = await pool.connect();
+
+    let transactionStarted = false;
 
     try {
-        user = await userModel.createUser(
+        await client.query('BEGIN');
+        transactionStarted = true;
+
+        // Create a new user.
+        const user = await userModel.createUser(
+            client,
             username,
             email,
             passwordHash
         );
+
+        // Generate a six-digit OTP.
+        const otp = generateOtp();
+
+        // Hash the OTP before saving it.
+        const otpHash = await bcrypt.hash(otp, 10);
+
+        // Save the OTP to the database.
+        await emailVerificationOtpModel.createOtp(
+            client,
+            user.id,
+            otpHash
+        );
+
+        // Send the OTP to the user's email.
+        await emailService.sendVerificationOtp(email, otp);
+
+        await client.query('COMMIT');
+        transactionStarted = false;
+
+        return {
+            message: 'Registration successful. Please verify your email.',
+            user,
+        };
     } catch (error) {
-        // Handle duplicate email requests.
+        if (transactionStarted) {
+            await client.query('ROLLBACK');
+        }
+
+        // Handle duplicate email errors.
         if (
             error.code === '23505' &&
             error.constraint?.includes('email')
@@ -34,13 +74,9 @@ const registerUser = async (username, email, password) => {
         }
 
         throw error;
+    } finally {
+        client.release();
     }
-
-    // Return the registration result.
-    return {
-        message: 'Registration successful.',
-        user,
-    };
 };
 
 module.exports = {
