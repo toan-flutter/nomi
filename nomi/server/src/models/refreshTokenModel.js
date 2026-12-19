@@ -1,68 +1,66 @@
 const pool = require('../config/database');
 
 const createRefreshToken = async (
-  userId,
-  tokenHash,
-  expiresAt,
-  db = pool
+    userId,
+    familyId,
+    tokenHash,
+    expiresAt,
+    db = pool
 ) => {
-  const query = `
-    INSERT INTO refresh_tokens (
-      user_id,
-      token_hash,
-      expires_at
-    )
-    VALUES ($1, $2, $3)
-    RETURNING
-      id,
-      user_id,
-      expires_at,
-      created_at;
-  `;
-
-  const values = [userId, tokenHash, expiresAt];
-
-  const result = await db.query(query, values);
-
-  return result.rows[0];
+    await db.query(
+        `INSERT INTO refresh_tokens
+            (user_id, family_id, token_hash, expires_at)
+         VALUES ($1, $2, $3, $4)`,
+        [userId, familyId, tokenHash, expiresAt]
+    );
 };
 
-const findActiveRefreshToken = async (tokenHash, db = pool) => {
-  const query = `
-    SELECT
-      id,
-      user_id,
-      token_hash,
-      expires_at,
-      revoked_at
-    FROM refresh_tokens
-    WHERE token_hash = $1
-      AND revoked_at IS NULL
-      AND expires_at > NOW()
-    LIMIT 1;
-  `;
+const findByHashForUpdate = async (tokenHash, db) => {
+    const result = await db.query(
+        `SELECT id, user_id, family_id, token_hash,
+                expires_at, revoked_at
+         FROM refresh_tokens
+         WHERE token_hash = $1
+         FOR UPDATE`,
+        [tokenHash]
+    );
 
-  const result = await db.query(query, [tokenHash]);
-
-  return result.rows[0] || null;
+    return result.rows[0] || null;
 };
 
-const revokeRefreshToken = async (tokenHash, db = pool) => {
-  const query = `
-    UPDATE refresh_tokens
-    SET revoked_at = NOW()
-    WHERE token_hash = $1
-      AND revoked_at IS NULL
-    RETURNING id;
-  `;
+const revokeToken = async (tokenHash, replacedByHash = null, db = pool) => {
+    await db.query(
+        `UPDATE refresh_tokens
+         SET revoked_at = NOW(),
+             replaced_by_token_hash = $2
+         WHERE token_hash = $1
+           AND revoked_at IS NULL`,
+        [tokenHash, replacedByHash]
+    );
+};
 
-  const result = await db.query(query, [tokenHash]);
+const revokeFamily = async (familyId, db) => {
+    await db.query(
+        `UPDATE refresh_tokens
+         SET revoked_at = COALESCE(revoked_at, NOW())
+         WHERE family_id = $1`,
+        [familyId]
+    );
+};
 
-  return result.rows[0] || null;
+const revokeAllForUser = async (userId, db) => {
+    await db.query(
+        `UPDATE refresh_tokens
+         SET revoked_at = COALESCE(revoked_at, NOW())
+         WHERE user_id = $1`,
+        [userId]
+    );
 };
 
 module.exports = {
-  createRefreshToken,
-  findActiveRefreshToken,
-  revokeRefreshToken,
+    createRefreshToken,
+    findByHashForUpdate,
+    revokeToken,
+    revokeFamily,
+    revokeAllForUser,
 };

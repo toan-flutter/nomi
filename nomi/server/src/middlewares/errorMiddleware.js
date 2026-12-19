@@ -1,34 +1,28 @@
+const AppError = require('../errors/AppError');
+
 const errorMiddleware = (error, req, res, next) => {
-  let statusCode = error.statusCode || 500;
-  let message = error.message || 'Internal server error.';
-  let errors = error.errors || null;
+    let err = error;
 
-  if (error.type === 'entity.parse.failed') {
-    statusCode = 400;
-    message = 'Invalid JSON request body.';
-    errors = null;
-  }
+    if (err.type === 'entity.parse.failed') {
+        err = new AppError('Invalid JSON request body.', 400);
+    } else if (err.code === '23505') {
+        err = new AppError('Resource already exists.', 409);
+    }
 
-  if (error.code === '23505') {
-    statusCode = 409;
-    message = 'Resource already exists.';
-    errors = null;
-  }
+    if (!(err instanceof AppError)) {
+        console.error(err);
+        err = new AppError('Internal server error.', 500);
+    }
 
-  if (statusCode >= 500) {
-    console.error(error);
-  }
+    if (err.statusCode >= 500) {
+        console.error(error);
+    }
 
-  const response = {
-    success: false,
-    message,
-  };
-
-  if (errors) {
-    response.errors = errors;
-  }
-
-  res.status(statusCode).json(response);
+    res.status(err.statusCode).json({
+        success: false,
+        message: err.message,
+        ...(err.errors && { errors: err.errors }),
+    });
 };
 
 module.exports = errorMiddleware;
