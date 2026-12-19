@@ -1,10 +1,13 @@
 const bcrypt = require('bcrypt');
+const crypto = require('crypto');
+const jwt = require('jsonwebtoken');
 
 const pool = require('../config/database');
 const AppError = require('../errors/AppError');
 
 const userModel = require('../models/userModel');
 const otpModel = require('../models/emailVerificationOtpModel');
+const refreshTokenModel = require('../models/refreshTokenModel');
 
 const emailService = require('./emailService');
 const generateOtp = require('../utils/generateOtp');
@@ -13,6 +16,60 @@ const BCRYPT_ROUNDS = 12;
 
 const OTP_RESEND_COOLDOWN = 60;
 const OTP_MAX_ATTEMPTS = 5;
+
+const ACCESS_TOKEN_EXPIRES_IN = '1h';
+const REFRESH_TOKEN_EXPIRES_DAYS = Number(
+  process.env.REFRESH_TOKEN_EXPIRES_DAYS || 7
+);
+
+// Get JWT secret.
+const getJwtSecret = () => {
+  if (!process.env.JWT_SECRET) {
+    throw new Error('JWT_SECRET is not configured.');
+  }
+
+  return process.env.JWT_SECRET;
+};
+
+// Generate access token.
+const generateAccessToken = (userId) => {
+  return jwt.sign(
+    {},
+    getJwtSecret(),
+    {
+      subject: userId,
+      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+    }
+  );
+};
+
+// Generate refresh token.
+const generateRefreshToken = () => {
+  return crypto.randomBytes(64).toString('hex');
+};
+
+// Hash refresh token.
+const hashRefreshToken = (refreshToken) => {
+  return crypto
+    .createHash('sha256')
+    .update(refreshToken)
+    .digest('hex');
+};
+
+// Calculate refresh token expiration.
+const getRefreshTokenExpiration = () => {
+  if (
+    !Number.isInteger(REFRESH_TOKEN_EXPIRES_DAYS) ||
+    REFRESH_TOKEN_EXPIRES_DAYS <= 0
+  ) {
+    throw new Error('Invalid REFRESH_TOKEN_EXPIRES_DAYS configuration.');
+  }
+
+  return new Date(
+    Date.now() +
+    REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000
+  );
+};
 
 // Send OTP email.
 const sendOtpEmail = async (email, otp) => {
@@ -30,20 +87,17 @@ const sendOtpEmail = async (email, otp) => {
 
 // REGISTER
 const registerUser = async ({ username, email, password }) => {
-  // Check existing account.
   const existingUser = await userModel.findUserByEmail(email);
 
   if (existingUser) {
     throw new AppError('Email is already registered.', 409);
   }
 
-  // Hash password.
   const passwordHash = await bcrypt.hash(
     password,
     BCRYPT_ROUNDS
   );
 
-  // Generate and hash OTP.
   const otp = generateOtp();
 
   const otpHash = await bcrypt.hash(
@@ -56,14 +110,12 @@ const registerUser = async ({ username, email, password }) => {
   try {
     await client.query('BEGIN');
 
-    // Create user.
     const user = await userModel.createUser(client, {
       username,
       email,
       passwordHash,
     });
 
-    // Save OTP.
     await otpModel.createOtp(client, {
       userId: user.id,
       otpHash,
@@ -82,7 +134,6 @@ const registerUser = async ({ username, email, password }) => {
     client.release();
   }
 
-  // Send OTP after transaction.
   await sendOtpEmail(email, otp);
 };
 
@@ -95,7 +146,6 @@ const verifyEmail = async ({ email, otp }) => {
   try {
     await client.query('BEGIN');
 
-    // Find and lock user.
     const user = await userModel.findUserByEmailForUpdate(
       client,
       email
@@ -112,7 +162,6 @@ const verifyEmail = async ({ email, otp }) => {
       );
     }
 
-    // Find and lock OTP.
     const savedOtp = await otpModel.findOtpByUserIdForUpdate(
       client,
       user.id
@@ -125,7 +174,6 @@ const verifyEmail = async ({ email, otp }) => {
       );
     }
 
-    // Check OTP expiration.
     if (new Date(savedOtp.expires_at).getTime() <= Date.now()) {
       await otpModel.deleteOtp(client, user.id);
 
@@ -138,7 +186,6 @@ const verifyEmail = async ({ email, otp }) => {
       );
     }
 
-    // Check maximum attempts.
     if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
       throw new AppError(
         'Maximum OTP attempts reached. Please request a new OTP.',
@@ -146,7 +193,6 @@ const verifyEmail = async ({ email, otp }) => {
       );
     }
 
-    // Compare OTP.
     const isValid = await bcrypt.compare(
       otp,
       savedOtp.otp_hash
@@ -158,7 +204,6 @@ const verifyEmail = async ({ email, otp }) => {
         user.id
       );
 
-      // Save incorrect attempt.
       await client.query('COMMIT');
       committed = true;
 
@@ -175,10 +220,8 @@ const verifyEmail = async ({ email, otp }) => {
       );
     }
 
-    // Verify email.
     await userModel.verifyUserEmail(client, user.id);
 
-    // Delete used OTP.
     await otpModel.deleteOtp(client, user.id);
 
     await client.query('COMMIT');
@@ -204,7 +247,6 @@ const resendOtp = async ({ email }) => {
   try {
     await client.query('BEGIN');
 
-    // Find and lock user.
     const user = await userModel.findUserByEmailForUpdate(
       client,
       email
@@ -221,13 +263,11 @@ const resendOtp = async ({ email }) => {
       );
     }
 
-    // Find and lock current OTP.
     const savedOtp = await otpModel.findOtpByUserIdForUpdate(
       client,
       user.id
     );
 
-    // Check resend cooldown.
     if (savedOtp) {
       const elapsedSeconds =
         (Date.now() - new Date(savedOtp.last_sent_at).getTime()) / 1000;
@@ -244,7 +284,6 @@ const resendOtp = async ({ email }) => {
       }
     }
 
-    // Generate new OTP.
     otp = generateOtp();
 
     const otpHash = await bcrypt.hash(
@@ -252,7 +291,6 @@ const resendOtp = async ({ email }) => {
       BCRYPT_ROUNDS
     );
 
-    // Replace old OTP or create a new record.
     if (savedOtp) {
       await otpModel.replaceOtp(client, {
         userId: user.id,
@@ -277,12 +315,90 @@ const resendOtp = async ({ email }) => {
     client.release();
   }
 
-  // Send new OTP after transaction.
   await sendOtpEmail(email, otp);
+};
+
+// LOGIN
+const loginUser = async ({ email, password }) => {
+  const user = await userModel.findUserByEmail(email);
+
+  if (!user) {
+    throw new AppError('Invalid email or password.', 401);
+  }
+
+  const isPasswordValid = await bcrypt.compare(
+    password,
+    user.password_hash
+  );
+
+  if (!isPasswordValid) {
+    throw new AppError('Invalid email or password.', 401);
+  }
+
+  if (!user.is_email_verified) {
+    throw new AppError(
+      'Please verify your email before logging in.',
+      403
+    );
+  }
+
+  const accessToken = generateAccessToken(user.id);
+  const refreshToken = generateRefreshToken();
+
+  const tokenHash = hashRefreshToken(refreshToken);
+  const expiresAt = getRefreshTokenExpiration();
+
+  await refreshTokenModel.createRefreshToken({
+    userId: user.id,
+    tokenHash,
+    expiresAt,
+  });
+
+  return {
+    user: {
+      id: user.id,
+      username: user.username,
+      email: user.email,
+      isEmailVerified: user.is_email_verified,
+    },
+    accessToken,
+    refreshToken,
+  };
+};
+
+// REFRESH ACCESS TOKEN
+const refreshAccessToken = async ({ refreshToken }) => {
+  const tokenHash = hashRefreshToken(refreshToken);
+
+  const savedToken =
+    await refreshTokenModel.findActiveRefreshToken(tokenHash);
+
+  if (!savedToken) {
+    throw new AppError(
+      'Invalid or expired refresh token.',
+      401
+    );
+  }
+
+  const accessToken = generateAccessToken(savedToken.user_id);
+
+  return {
+    accessToken,
+  };
+};
+
+// LOGOUT
+const logoutUser = async ({ refreshToken }) => {
+  const tokenHash = hashRefreshToken(refreshToken);
+
+  await refreshTokenModel.revokeRefreshToken(tokenHash);
 };
 
 module.exports = {
   registerUser,
   verifyEmail,
   resendOtp,
+  loginUser,
+  refreshAccessToken,
+  logoutUser,
 };

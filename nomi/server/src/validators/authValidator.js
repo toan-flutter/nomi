@@ -36,8 +36,35 @@ const resendOtpSchema = z.object({
   email: emailSchema,
 });
 
+// Login validation.
+const loginSchema = z.object({
+  email: emailSchema,
+
+  password: z
+    .string()
+    .min(1, 'Password is required.')
+    .max(72, 'Password must not exceed 72 characters.'),
+});
+
+// Refresh token validation.
+const refreshTokenSchema = z.object({
+  refreshToken: z
+    .string()
+    .min(1, 'Refresh token is required.'),
+});
+
+// Logout validation.
+const logoutSchema = z.object({
+  refreshToken: z
+    .string()
+    .min(1, 'Refresh token is required.'),
+});
+
 module.exports = {
   registerSchema,
   verifyEmailSchema,
   resendOtpSchema,
+  loginSchema,
+  refreshTokenSchema,
+  logoutSchema,
 };

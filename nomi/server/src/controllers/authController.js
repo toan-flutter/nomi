@@ -30,8 +30,43 @@ const resendOtp = async (req, res) => {
   });
 };
 
+// Login.
+const loginUser = async (req, res) => {
+  const result = await authService.loginUser(req.body);
+
+  return res.status(200).json({
+    success: true,
+    message: 'Login successful.',
+    data: result,
+  });
+};
+
+// Refresh access token.
+const refreshAccessToken = async (req, res) => {
+  const result = await authService.refreshAccessToken(req.body);
+
+  return res.status(200).json({
+    success: true,
+    message: 'Access token refreshed successfully.',
+    data: result,
+  });
+};
+
+// Logout.
+const logoutUser = async (req, res) => {
+  await authService.logoutUser(req.body);
+
+  return res.status(200).json({
+    success: true,
+    message: 'Logout successful.',
+  });
+};
+
 module.exports = {
   registerUser,
   verifyEmail,
   resendOtp,
+  loginUser,
+  refreshAccessToken,
+  logoutUser,
 };

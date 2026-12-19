@@ -1,5 +1,6 @@
 const transporter = require('../config/email');
 
+// Send verification OTP.
 const sendVerificationOtp = async (email, otp) => {
   await transporter.sendMail({
     from: process.env.EMAIL_FROM,
