@@ -1,45 +1,51 @@
-// Base class for authentication states.
+import '../../domain/entities/auth_user.dart';
+
 abstract class AuthState {
   const AuthState();
 }
 
-// Initial authentication state.
 class AuthInitial extends AuthState {
   const AuthInitial();
 }
 
-// Identifies the authentication action.
-enum AuthAction {
-  register,
-}
-
-// Indicates that an authentication action is in progress.
 class AuthLoading extends AuthState {
-  final AuthAction action;
-
-  const AuthLoading({
-    required this.action,
-  });
+  const AuthLoading();
 }
 
-// Indicates that an authentication action succeeded.
-class AuthSuccess extends AuthState {
-  final AuthAction action;
+class AuthUnauthenticated extends AuthState {
+  const AuthUnauthenticated();
+}
+
+class AuthAuthenticated extends AuthState {
+  const AuthAuthenticated(this.user);
+
+  final AuthUser user;
+}
+
+class AuthRegisterSuccess extends AuthState {
+  const AuthRegisterSuccess();
+}
+
+class AuthVerifyEmailSuccess extends AuthState {
+  const AuthVerifyEmailSuccess();
+}
+
+class AuthResendOtpSuccess extends AuthState {
+  const AuthResendOtpSuccess();
+}
+
+class AuthLoggedOut extends AuthState {
+  const AuthLoggedOut();
+}
+
+class AuthStartupFailure extends AuthState {
+  const AuthStartupFailure(this.message);
+
   final String message;
-
-  const AuthSuccess({
-    required this.action,
-    required this.message,
-  });
 }
 
-// Indicates that an authentication action failed.
 class AuthFailure extends AuthState {
-  final AuthAction action;
-  final String message;
+  const AuthFailure(this.message);
 
-  const AuthFailure({
-    required this.action,
-    required this.message,
-  });
-} 
+  final String message;
+}

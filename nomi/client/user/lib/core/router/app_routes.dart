@@ -1,7 +1,7 @@
-// Defines application route paths.
 class AppRoutes {
-  AppRoutes._();
-
-  // Authentication routes.
-  static const String register = '/register';
+  static const startup = '/';
+  static const login = '/login';
+  static const register = '/register';
+  static const verifyEmail = '/verify-email';
+  static const home = '/home';
 }
