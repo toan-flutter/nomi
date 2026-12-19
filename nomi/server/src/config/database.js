@@ -8,7 +8,6 @@ const pool = new Pool({
   password: process.env.DB_PASSWORD,
 });
 
-// Handle unexpected database errors.
 pool.on('error', (error) => {
   console.error('Unexpected database error:', error);
 });

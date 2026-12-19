@@ -1,99 +1,86 @@
-// Find and lock OTP during a transaction.
-const findOtpByUserIdForUpdate = async (client, userId) => {
-  const result = await client.query(
-    `SELECT
-       id,
-       user_id,
-       otp_hash,
-       expires_at,
-       attempts,
-       last_sent_at
-     FROM email_verification_otps
-     WHERE user_id = $1
-     FOR UPDATE`,
-    [userId]
-  );
+const pool = require('../config/database');
 
-  return result.rows[0] || null;
-};
+const createOrReplaceOtp = async (
+  userId,
+  otpHash,
+  expiresAt,
+  db = pool
+) => {
+  const query = `
+    INSERT INTO email_verification_otps (
+      user_id,
+      otp_hash,
+      expires_at,
+      attempts,
+      last_sent_at
+    )
+    VALUES ($1, $2, $3, 0, NOW())
+    ON CONFLICT (user_id)
+    DO UPDATE SET
+      otp_hash = EXCLUDED.otp_hash,
+      expires_at = EXCLUDED.expires_at,
+      attempts = 0,
+      last_sent_at = NOW()
+    RETURNING
+      id,
+      user_id,
+      expires_at,
+      attempts,
+      last_sent_at;
+  `;
 
-// Create OTP.
-const createOtp = async (client, { userId, otpHash }) => {
-  const result = await client.query(
-    `INSERT INTO email_verification_otps (
-       user_id,
-       otp_hash,
-       expires_at,
-       attempts,
-       last_sent_at
-     )
-     VALUES (
-       $1,
-       $2,
-       NOW() + INTERVAL '5 minutes',
-       0,
-       NOW()
-     )
-     RETURNING
-       id,
-       user_id,
-       expires_at,
-       attempts,
-       last_sent_at`,
-    [userId, otpHash]
-  );
+  const values = [userId, otpHash, expiresAt];
+
+  const result = await db.query(query, values);
 
   return result.rows[0];
 };
 
-// Replace previous OTP.
-const replaceOtp = async (client, { userId, otpHash }) => {
-  const result = await client.query(
-    `UPDATE email_verification_otps
-     SET
-       otp_hash = $2,
-       expires_at = NOW() + INTERVAL '5 minutes',
-       attempts = 0,
-       last_sent_at = NOW()
-     WHERE user_id = $1
-     RETURNING
-       id,
-       user_id,
-       expires_at,
-       attempts,
-       last_sent_at`,
-    [userId, otpHash]
-  );
+const findOtpByUserIdForUpdate = async (userId, db = pool) => {
+  const query = `
+    SELECT
+      id,
+      user_id,
+      otp_hash,
+      expires_at,
+      attempts,
+      last_sent_at
+    FROM email_verification_otps
+    WHERE user_id = $1
+    FOR UPDATE;
+  `;
+
+  const result = await db.query(query, [userId]);
 
   return result.rows[0] || null;
 };
 
-// Increase incorrect attempts.
-const incrementAttempts = async (client, userId) => {
-  const result = await client.query(
-    `UPDATE email_verification_otps
-     SET attempts = attempts + 1
-     WHERE user_id = $1
-     RETURNING attempts`,
-    [userId]
-  );
+const incrementAttempts = async (userId, db = pool) => {
+  const query = `
+    UPDATE email_verification_otps
+    SET attempts = attempts + 1
+    WHERE user_id = $1
+      AND attempts < 5
+    RETURNING attempts;
+  `;
+
+  const result = await db.query(query, [userId]);
 
   return result.rows[0] || null;
 };
 
-// Delete OTP.
-const deleteOtp = async (client, userId) => {
-  await client.query(
-    `DELETE FROM email_verification_otps
-     WHERE user_id = $1`,
-    [userId]
-  );
+const deleteOtp = async (userId, db = pool) => {
+  const query = `
+    DELETE FROM email_verification_otps
+    WHERE user_id = $1;
+  `;
+
+  await db.query(query, [userId]);
 };
 
 module.exports = {
+  createOrReplaceOtp,
   findOtpByUserIdForUpdate,
-  createOtp,
-  replaceOtp,
   incrementAttempts,
   deleteOtp,
 };

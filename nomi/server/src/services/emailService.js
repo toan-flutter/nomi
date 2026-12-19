@@ -1,30 +1,36 @@
 const transporter = require('../config/email');
 
-// Send verification OTP.
 const sendVerificationOtp = async (email, otp) => {
-  await transporter.sendMail({
-    from: process.env.EMAIL_FROM,
+  const mailOptions = {
+    from: {
+      name: 'Nomi',
+      address: process.env.EMAIL_USER,
+    },
     to: email,
-    subject: 'Verify your Nomi account',
-
-    text: `Your verification code is ${otp}. It expires in 5 minutes.`,
-
+    subject: 'Nomi - Email Verification',
     html: `
-      <div style="font-family: Arial, sans-serif; max-width: 520px; margin: auto;">
-        <h2>Verify your Nomi account</h2>
+      <!DOCTYPE html>
+      <html>
+        <body style="font-family: Arial, sans-serif;">
+          <h2>Verify your email</h2>
 
-        <p>Your verification code is:</p>
+          <p>Thank you for registering with Nomi.</p>
 
-        <h1 style="letter-spacing: 8px;">
-          ${otp}
-        </h1>
+          <p>Your verification code is:</p>
 
-        <p>This code expires in 5 minutes.</p>
+          <h1 style="letter-spacing: 8px;">
+            ${otp}
+          </h1>
 
-        <p>Please do not share this code with anyone.</p>
-      </div>
+          <p>This code expires in 5 minutes.</p>
+
+          <p>If you did not create this account, you can ignore this email.</p>
+        </body>
+      </html>
     `,
-  });
+  };
+
+  await transporter.sendMail(mailOptions);
 };
 
 module.exports = {
