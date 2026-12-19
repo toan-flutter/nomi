@@ -1,61 +1,60 @@
 const express = require('express');
 
 const authController = require('../controllers/authController');
-
+const authMiddleware = require('../middlewares/authMiddleware');
 const validateMiddleware = require('../middlewares/validateMiddleware');
 const asyncHandler = require('../utils/asyncHandler');
-
-const {
-  registerSchema,
-  verifyEmailSchema,
-  resendOtpSchema,
-  loginSchema,
-  refreshTokenSchema,
-  logoutSchema,
-} = require('../validators/authValidator');
+const authValidator = require('../validators/authValidator');
 
 const router = express.Router();
 
-// Register.
+// Register
 router.post(
   '/register',
-  validateMiddleware(registerSchema),
+  validateMiddleware(authValidator.registerSchema),
   asyncHandler(authController.registerUser)
 );
 
-// Verify email.
+// Verify email
 router.post(
   '/verify-email',
-  validateMiddleware(verifyEmailSchema),
+  validateMiddleware(authValidator.verifyEmailSchema),
   asyncHandler(authController.verifyEmail)
 );
 
-// Resend OTP.
+// Resend OTP
 router.post(
   '/resend-otp',
-  validateMiddleware(resendOtpSchema),
+  validateMiddleware(authValidator.resendOtpSchema),
   asyncHandler(authController.resendOtp)
 );
 
-// Login.
+// Login
 router.post(
   '/login',
-  validateMiddleware(loginSchema),
+  validateMiddleware(authValidator.loginSchema),
   asyncHandler(authController.loginUser)
 );
 
-// Refresh access token.
+// Refresh access token
 router.post(
   '/refresh',
-  validateMiddleware(refreshTokenSchema),
+  validateMiddleware(authValidator.refreshSchema),
   asyncHandler(authController.refreshAccessToken)
 );
 
-// Logout.
+// Logout
 router.post(
   '/logout',
-  validateMiddleware(logoutSchema),
+  validateMiddleware(authValidator.logoutSchema),
   asyncHandler(authController.logoutUser)
+);
+
+// Current user
+router.get(
+  '/me',
+  authMiddleware,
+  asyncHandler(authController.getCurrentUser)
 );
 
 module.exports = router;

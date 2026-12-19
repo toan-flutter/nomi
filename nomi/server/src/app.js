@@ -1,17 +1,19 @@
 const express = require('express');
+const cors = require('cors');
 
 const authRoutes = require('./routes/authRoutes');
-const errorMiddleware = require('./middlewares/errorMiddleware');
 const AppError = require('./errors/AppError');
+const errorMiddleware = require('./middlewares/errorMiddleware');
 
 const app = express();
 
-// Parse JSON request body.
+// Global middlewares.
+app.use(cors());
 app.use(express.json());
 
 // Health check.
-app.get('/health', (req, res) => {
-  return res.status(200).json({
+app.get('/api/health', (req, res) => {
+  res.status(200).json({
     success: true,
     message: 'Nomi API is running.',
   });

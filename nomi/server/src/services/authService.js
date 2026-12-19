@@ -1,8 +1,9 @@
-const bcrypt = require('bcrypt');
-const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 
 const pool = require('../config/database');
+
 const AppError = require('../errors/AppError');
 
 const userModel = require('../models/userModel');
@@ -10,82 +11,43 @@ const otpModel = require('../models/emailVerificationOtpModel');
 const refreshTokenModel = require('../models/refreshTokenModel');
 
 const emailService = require('./emailService');
-const generateOtp = require('../utils/generateOtp');
 
-const BCRYPT_ROUNDS = 12;
+const {
+  generateOtp,
+  hashOtp,
+} = require('../utils/generateOtp');
 
-const OTP_RESEND_COOLDOWN = 60;
-const OTP_MAX_ATTEMPTS = 5;
 
-const ACCESS_TOKEN_EXPIRES_IN = '1h';
-const REFRESH_TOKEN_EXPIRES_DAYS = Number(
-  process.env.REFRESH_TOKEN_EXPIRES_DAYS || 7
-);
-
-// Get JWT secret.
-const getJwtSecret = () => {
-  if (!process.env.JWT_SECRET) {
-    throw new Error('JWT_SECRET is not configured.');
-  }
-
-  return process.env.JWT_SECRET;
-};
-
-// Generate access token.
+// Generate a new access token.
 const generateAccessToken = (userId) => {
   return jwt.sign(
-    {},
-    getJwtSecret(),
     {
-      subject: userId,
-      expiresIn: ACCESS_TOKEN_EXPIRES_IN,
+      sub: userId,
+    },
+    process.env.JWT_ACCESS_SECRET,
+    {
+      expiresIn: process.env.JWT_ACCESS_EXPIRES_IN || '1h',
     }
   );
 };
 
-// Generate refresh token.
+
+// Hash refresh token before storing it.
+const hashRefreshToken = (token) => {
+  return crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex');
+};
+
+
+// Generate a new refresh token.
 const generateRefreshToken = () => {
   return crypto.randomBytes(64).toString('hex');
 };
 
-// Hash refresh token.
-const hashRefreshToken = (refreshToken) => {
-  return crypto
-    .createHash('sha256')
-    .update(refreshToken)
-    .digest('hex');
-};
 
-// Calculate refresh token expiration.
-const getRefreshTokenExpiration = () => {
-  if (
-    !Number.isInteger(REFRESH_TOKEN_EXPIRES_DAYS) ||
-    REFRESH_TOKEN_EXPIRES_DAYS <= 0
-  ) {
-    throw new Error('Invalid REFRESH_TOKEN_EXPIRES_DAYS configuration.');
-  }
-
-  return new Date(
-    Date.now() +
-    REFRESH_TOKEN_EXPIRES_DAYS * 24 * 60 * 60 * 1000
-  );
-};
-
-// Send OTP email.
-const sendOtpEmail = async (email, otp) => {
-  try {
-    await emailService.sendVerificationOtp(email, otp);
-  } catch (error) {
-    console.error('Failed to send OTP email:', error);
-
-    throw new AppError(
-      'Unable to send verification email. Please try again later.',
-      503
-    );
-  }
-};
-
-// REGISTER
+// Register
 const registerUser = async ({ username, email, password }) => {
   const existingUser = await userModel.findUserByEmail(email);
 
@@ -93,33 +55,33 @@ const registerUser = async ({ username, email, password }) => {
     throw new AppError('Email is already registered.', 409);
   }
 
-  const passwordHash = await bcrypt.hash(
-    password,
-    BCRYPT_ROUNDS
-  );
+  const passwordHash = await bcrypt.hash(password, 12);
 
   const otp = generateOtp();
+  const otpHash = hashOtp(otp);
 
-  const otpHash = await bcrypt.hash(
-    otp,
-    BCRYPT_ROUNDS
-  );
+  const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
   const client = await pool.connect();
+
+  let user;
 
   try {
     await client.query('BEGIN');
 
-    const user = await userModel.createUser(client, {
+    user = await userModel.createUser(
       username,
       email,
       passwordHash,
-    });
+      client
+    );
 
-    await otpModel.createOtp(client, {
-      userId: user.id,
+    await otpModel.createOrReplaceOtp(
+      user.id,
       otpHash,
-    });
+      expiresAt,
+      client
+    );
 
     await client.query('COMMIT');
   } catch (error) {
@@ -134,21 +96,34 @@ const registerUser = async ({ username, email, password }) => {
     client.release();
   }
 
-  await sendOtpEmail(email, otp);
+  // Send OTP after the database transaction succeeds.
+  try {
+    await emailService.sendVerificationOtp(user.email, otp);
+  } catch (error) {
+    throw new AppError(
+      'Account created, but OTP email could not be sent. Please request a new OTP.',
+      503
+    );
+  }
+
+  return {
+    message: 'Account created. Please check your email for the verification code.',
+  };
 };
 
-// VERIFY EMAIL
+
+// Verify email
 const verifyEmail = async ({ email, otp }) => {
   const client = await pool.connect();
 
-  let committed = false;
+  let resultError = null;
 
   try {
     await client.query('BEGIN');
 
     const user = await userModel.findUserByEmailForUpdate(
-      client,
-      email
+      email,
+      client
     );
 
     if (!user) {
@@ -156,100 +131,97 @@ const verifyEmail = async ({ email, otp }) => {
     }
 
     if (user.is_email_verified) {
-      throw new AppError(
-        'Email has already been verified.',
-        409
-      );
+      throw new AppError('Email has already been verified.', 400);
     }
 
-    const savedOtp = await otpModel.findOtpByUserIdForUpdate(
-      client,
-      user.id
+    const otpRecord = await otpModel.findOtpByUserIdForUpdate(
+      user.id,
+      client
     );
 
-    if (!savedOtp) {
-      throw new AppError(
-        'OTP not found. Please request a new OTP.',
-        400
-      );
+    if (!otpRecord) {
+      throw new AppError('Verification code not found. Please request a new one.', 400);
     }
 
-    if (new Date(savedOtp.expires_at).getTime() <= Date.now()) {
-      await otpModel.deleteOtp(client, user.id);
+    if (new Date(otpRecord.expires_at).getTime() <= Date.now()) {
+      await otpModel.deleteOtp(user.id, client);
 
-      await client.query('COMMIT');
-      committed = true;
-
-      throw new AppError(
-        'OTP has expired. Please request a new OTP.',
+      resultError = new AppError(
+        'Verification code has expired. Please request a new one.',
         400
       );
-    }
+    } else if (otpRecord.attempts >= 5) {
+      await otpModel.deleteOtp(user.id, client);
 
-    if (savedOtp.attempts >= OTP_MAX_ATTEMPTS) {
-      throw new AppError(
-        'Maximum OTP attempts reached. Please request a new OTP.',
+      resultError = new AppError(
+        'Too many incorrect attempts. Please request a new code.',
         429
       );
-    }
+    } else {
+      const submittedOtpHash = hashOtp(otp);
 
-    const isValid = await bcrypt.compare(
-      otp,
-      savedOtp.otp_hash
-    );
-
-    if (!isValid) {
-      const updatedOtp = await otpModel.incrementAttempts(
-        client,
-        user.id
+      const isOtpValid = crypto.timingSafeEqual(
+        Buffer.from(submittedOtpHash, 'hex'),
+        Buffer.from(otpRecord.otp_hash, 'hex')
       );
 
-      await client.query('COMMIT');
-      committed = true;
-
-      if (updatedOtp.attempts >= OTP_MAX_ATTEMPTS) {
-        throw new AppError(
-          'Maximum OTP attempts reached. Please request a new OTP.',
-          429
+      if (!isOtpValid) {
+        const updatedOtp = await otpModel.incrementAttempts(
+          user.id,
+          client
         );
+
+        if (!updatedOtp || updatedOtp.attempts >= 5) {
+          await otpModel.deleteOtp(user.id, client);
+
+          resultError = new AppError(
+            'Too many incorrect attempts. Please request a new code.',
+            429
+          );
+        } else {
+          resultError = new AppError(
+            'Invalid verification code.',
+            400
+          );
+        }
+      } else {
+        await userModel.verifyUserEmail(user.id, client);
+
+        await otpModel.deleteOtp(user.id, client);
       }
-
-      throw new AppError(
-        `Incorrect OTP. ${OTP_MAX_ATTEMPTS - updatedOtp.attempts} attempt(s) remaining.`,
-        400
-      );
     }
-
-    await userModel.verifyUserEmail(client, user.id);
-
-    await otpModel.deleteOtp(client, user.id);
 
     await client.query('COMMIT');
-    committed = true;
   } catch (error) {
-    if (!committed) {
-      await client.query('ROLLBACK');
-    }
-
+    await client.query('ROLLBACK');
     throw error;
   } finally {
     client.release();
   }
+
+  if (resultError) {
+    throw resultError;
+  }
+
+  return {
+    message: 'Email verified successfully.',
+  };
 };
 
-// RESEND OTP
+
+// Resend OTP
 const resendOtp = async ({ email }) => {
   const client = await pool.connect();
 
-  let committed = false;
+  let user;
   let otp;
 
   try {
     await client.query('BEGIN');
 
-    const user = await userModel.findUserByEmailForUpdate(
-      client,
-      email
+    user = await userModel.findUserByEmailForUpdate(
+      email,
+      client
     );
 
     if (!user) {
@@ -257,28 +229,23 @@ const resendOtp = async ({ email }) => {
     }
 
     if (user.is_email_verified) {
-      throw new AppError(
-        'Email has already been verified.',
-        409
-      );
+      throw new AppError('Email has already been verified.', 400);
     }
 
-    const savedOtp = await otpModel.findOtpByUserIdForUpdate(
-      client,
-      user.id
+    const existingOtp = await otpModel.findOtpByUserIdForUpdate(
+      user.id,
+      client
     );
 
-    if (savedOtp) {
-      const elapsedSeconds =
-        (Date.now() - new Date(savedOtp.last_sent_at).getTime()) / 1000;
+    if (existingOtp) {
+      const lastSentAt = new Date(existingOtp.last_sent_at).getTime();
+      const elapsedSeconds = (Date.now() - lastSentAt) / 1000;
 
-      if (elapsedSeconds < OTP_RESEND_COOLDOWN) {
-        const remainingSeconds = Math.ceil(
-          OTP_RESEND_COOLDOWN - elapsedSeconds
-        );
+      if (elapsedSeconds < 60) {
+        const remainingSeconds = Math.ceil(60 - elapsedSeconds);
 
         throw new AppError(
-          `Please wait ${remainingSeconds} seconds before requesting another OTP.`,
+          `Please wait ${remainingSeconds} seconds before requesting another code.`,
           429
         );
       }
@@ -286,39 +253,41 @@ const resendOtp = async ({ email }) => {
 
     otp = generateOtp();
 
-    const otpHash = await bcrypt.hash(
-      otp,
-      BCRYPT_ROUNDS
+    const otpHash = hashOtp(otp);
+
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await otpModel.createOrReplaceOtp(
+      user.id,
+      otpHash,
+      expiresAt,
+      client
     );
 
-    if (savedOtp) {
-      await otpModel.replaceOtp(client, {
-        userId: user.id,
-        otpHash,
-      });
-    } else {
-      await otpModel.createOtp(client, {
-        userId: user.id,
-        otpHash,
-      });
-    }
-
     await client.query('COMMIT');
-    committed = true;
   } catch (error) {
-    if (!committed) {
-      await client.query('ROLLBACK');
-    }
-
+    await client.query('ROLLBACK');
     throw error;
   } finally {
     client.release();
   }
 
-  await sendOtpEmail(email, otp);
+  try {
+    await emailService.sendVerificationOtp(user.email, otp);
+  } catch (error) {
+    throw new AppError(
+      'Could not send verification email. Please try again later.',
+      503
+    );
+  }
+
+  return {
+    message: 'A new verification code has been sent to your email.',
+  };
 };
 
-// LOGIN
+
+// Login
 const loginUser = async ({ email, password }) => {
   const user = await userModel.findUserByEmail(email);
 
@@ -336,23 +305,35 @@ const loginUser = async ({ email, password }) => {
   }
 
   if (!user.is_email_verified) {
-    throw new AppError(
-      'Please verify your email before logging in.',
-      403
-    );
+    throw new AppError('Please verify your email before logging in.', 403);
   }
 
-  const accessToken = generateAccessToken(user.id);
   const refreshToken = generateRefreshToken();
 
-  const tokenHash = hashRefreshToken(refreshToken);
-  const expiresAt = getRefreshTokenExpiration();
+  const refreshTokenHash = hashRefreshToken(refreshToken);
 
-  await refreshTokenModel.createRefreshToken({
-    userId: user.id,
-    tokenHash,
-    expiresAt,
-  });
+  const refreshTokenDays = Number(
+    process.env.JWT_REFRESH_EXPIRES_DAYS || 7
+  );
+
+  if (
+    !Number.isInteger(refreshTokenDays) ||
+    refreshTokenDays <= 0
+  ) {
+    throw new Error('JWT_REFRESH_EXPIRES_DAYS must be a positive integer.');
+  }
+
+  const refreshTokenExpiresAt = new Date(
+    Date.now() + refreshTokenDays * 24 * 60 * 60 * 1000
+  );
+
+  await refreshTokenModel.createRefreshToken(
+    user.id,
+    refreshTokenHash,
+    refreshTokenExpiresAt
+  );
+
+  const accessToken = generateAccessToken(user.id);
 
   return {
     user: {
@@ -366,32 +347,54 @@ const loginUser = async ({ email, password }) => {
   };
 };
 
-// REFRESH ACCESS TOKEN
+
+// Refresh access token
 const refreshAccessToken = async ({ refreshToken }) => {
-  const tokenHash = hashRefreshToken(refreshToken);
+  const refreshTokenHash = hashRefreshToken(refreshToken);
 
-  const savedToken =
-    await refreshTokenModel.findActiveRefreshToken(tokenHash);
+  const storedToken = await refreshTokenModel.findActiveRefreshToken(
+    refreshTokenHash
+  );
 
-  if (!savedToken) {
-    throw new AppError(
-      'Invalid or expired refresh token.',
-      401
-    );
+  if (!storedToken) {
+    throw new AppError('Invalid or expired refresh token.', 401);
   }
 
-  const accessToken = generateAccessToken(savedToken.user_id);
+  const accessToken = generateAccessToken(storedToken.user_id);
 
   return {
     accessToken,
   };
 };
 
-// LOGOUT
-const logoutUser = async ({ refreshToken }) => {
-  const tokenHash = hashRefreshToken(refreshToken);
 
-  await refreshTokenModel.revokeRefreshToken(tokenHash);
+// Logout
+const logoutUser = async ({ refreshToken }) => {
+  const refreshTokenHash = hashRefreshToken(refreshToken);
+
+  await refreshTokenModel.revokeRefreshToken(refreshTokenHash);
+
+  return {
+    message: 'Logged out successfully.',
+  };
+};
+
+
+// Get current user
+const getCurrentUser = async (userId) => {
+  const user = await userModel.findUserById(userId);
+
+  if (!user) {
+    throw new AppError('User not found.', 404);
+  }
+
+  return {
+    id: user.id,
+    username: user.username,
+    email: user.email,
+    isEmailVerified: user.is_email_verified,
+    createdAt: user.created_at,
+  };
 };
 
 module.exports = {
@@ -401,4 +404,5 @@ module.exports = {
   loginUser,
   refreshAccessToken,
   logoutUser,
+  getCurrentUser,
 };

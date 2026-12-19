@@ -1,59 +1,61 @@
 const { z } = require('zod');
 
-const emailSchema = z
-  .string()
-  .trim()
-  .email('Invalid email address.')
-  .transform((value) => value.toLowerCase());
-
-// Register validation.
 const registerSchema = z.object({
   username: z
     .string()
     .trim()
     .min(3, 'Username must contain at least 3 characters.')
-    .max(30, 'Username must not exceed 30 characters.'),
+    .max(30, 'Username cannot exceed 30 characters.'),
 
-  email: emailSchema,
+  email: z
+    .string()
+    .trim()
+    .pipe(z.email('Invalid email address.'))
+    .transform((value) => value.toLowerCase()),
 
   password: z
     .string()
-    .min(8, 'Password must contain at least 8 characters.')
-    .max(72, 'Password must not exceed 72 characters.'),
+    .min(8, 'Password must contain at least 8 characters.'),
 });
 
-// Verify email validation.
 const verifyEmailSchema = z.object({
-  email: emailSchema,
+  email: z
+    .string()
+    .trim()
+    .pipe(z.email('Invalid email address.'))
+    .transform((value) => value.toLowerCase()),
 
   otp: z
     .string()
     .regex(/^\d{6}$/, 'OTP must contain exactly 6 digits.'),
 });
 
-// Resend OTP validation.
 const resendOtpSchema = z.object({
-  email: emailSchema,
+  email: z
+    .string()
+    .trim()
+    .pipe(z.email('Invalid email address.'))
+    .transform((value) => value.toLowerCase()),
 });
 
-// Login validation.
 const loginSchema = z.object({
-  email: emailSchema,
+  email: z
+    .string()
+    .trim()
+    .pipe(z.email('Invalid email address.'))
+    .transform((value) => value.toLowerCase()),
 
   password: z
     .string()
-    .min(1, 'Password is required.')
-    .max(72, 'Password must not exceed 72 characters.'),
+    .min(1, 'Password is required.'),
 });
 
-// Refresh token validation.
-const refreshTokenSchema = z.object({
+const refreshSchema = z.object({
   refreshToken: z
     .string()
     .min(1, 'Refresh token is required.'),
 });
 
-// Logout validation.
 const logoutSchema = z.object({
   refreshToken: z
     .string()
@@ -65,6 +67,6 @@ module.exports = {
   verifyEmailSchema,
   resendOtpSchema,
   loginSchema,
-  refreshTokenSchema,
+  refreshSchema,
   logoutSchema,
 };
