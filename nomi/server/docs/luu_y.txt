@@ -1,0 +1,7 @@
+Lưu ý kỹ thuật trước khi chạy:
+- Cài dependencies bằng npm install.
+- Chạy SQL trên database phù hợp với schema.
+- Cấu hình SMTP bằng Gmail App Password nếu dùng Gmail.
+- Code này chưa được chạy kiểm thử trên PostgreSQL và SMTP thực tế của bro.
+- Email được gửi sau khi transaction đã commit. Nếu SMTP lỗi, OTP vẫn được lưu; cần xử lý cơ chế gửi lại email đáng tin cậy hơn trước khi đưa lên production.
+- Nên bổ sung rate limit theo IP/email trước khi triển khai công khai.
